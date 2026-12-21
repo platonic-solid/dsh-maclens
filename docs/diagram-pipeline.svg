@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" font-family="Helvetica, Arial, sans-serif" role="img" aria-labelledby="xt xd">
+  <title id="xt">Apple Vision, bridged into DeepSeek Harness</title>
+  <desc id="xd">The model calls one of five maclens_* tools; the plugin spawns the Swift CLI bin/maclens once per call, which runs Apple Vision on the Mac and returns JSON.</desc>
+  <rect width="1200" height="600" fill="#f4fbfa"/>
+  <text x="40" y="46" font-size="25" font-weight="700" fill="#0f3333">Apple Vision, bridged into DeepSeek Harness</text>
+  <text x="40" y="70" font-size="13.5" fill="#4f6e6e">The model calls a tool → a small Swift command does the vision work on your Mac's Neural Engine → one JSON object comes back. No network, no daemon.</text>
+
+  <!-- model -->
+  <rect x="40" y="98" width="1120" height="52" rx="11" fill="#0f3333"/>
+  <text x="60" y="122" font-size="13.5" font-weight="700" fill="#fff">DeepSeek Harness — the model (text only: it cannot look at an image by itself)</text>
+  <text x="60" y="140" font-size="11.5" fill="#9fc4c4">it asks: "OCR this screenshot: /Users/me/Desktop/shot.png"</text>
+  <path d="M600 150 V 190" stroke="#5b9d9d" stroke-width="2.4" fill="none" marker-end="url(#xa)"/>
+
+  <!-- tools -->
+  <g font-size="11.2" fill="#173a3a">
+    <rect x="40" y="196" width="206" height="92" rx="10" fill="#fff" stroke="#9fcfcf"/>
+    <text x="54" y="222" font-size="12.5" font-weight="700" font-family="Menlo, monospace">maclens_ocr</text>
+    <text x="54" y="242">every visible text line +</text><text x="54" y="258">confidence + box · languages</text><text x="54" y="274">· maxLines · slice</text>
+
+    <rect x="262" y="196" width="206" height="92" rx="10" fill="#fff" stroke="#9fcfcf"/>
+    <text x="276" y="222" font-size="12.5" font-weight="700" font-family="Menlo, monospace">maclens_classify</text>
+    <text x="276" y="242">what kind of image is</text><text x="276" y="258">this? top-N categories</text><text x="276" y="274">(1,300+ labels)</text>
+
+    <rect x="484" y="196" width="206" height="92" rx="10" fill="#fff" stroke="#9fcfcf"/>
+    <text x="498" y="222" font-size="12.5" font-weight="700" font-family="Menlo, monospace">maclens_faces</text>
+    <text x="498" y="242">face boxes + count</text><text x="498" y="258">(Vision face detector)</text>
+
+    <rect x="706" y="196" width="212" height="92" rx="10" fill="#fff" stroke="#9fcfcf"/>
+    <text x="720" y="222" font-size="12.5" font-weight="700" font-family="Menlo, monospace">maclens_document</text>
+    <text x="720" y="242">OCR + left/right column</text><text x="720" y="258">layout + image dimensions</text><text x="720" y="274">(slice for tall pages)</text>
+
+    <rect x="934" y="196" width="226" height="92" rx="10" fill="#fff" stroke="#9fcfcf"/>
+    <text x="948" y="222" font-size="12.5" font-weight="700" font-family="Menlo, monospace">maclens_describe</text>
+    <text x="948" y="242">"give me everything at once":</text><text x="948" y="258">OCR + classify + faces</text><text x="948" y="274">+ layout</text>
+  </g>
+  <path d="M600 288 V 326" stroke="#5b9d9d" stroke-width="2.4" fill="none" marker-end="url(#xa)"/>
+
+  <!-- CLI -->
+  <rect x="40" y="332" width="1120" height="56" rx="11" fill="#dcf0ee" stroke="#8fc4c1"/>
+  <text x="60" y="356" font-size="13" font-weight="700" fill="#0f3333">bin/maclens — a Swift command-line tool</text>
+  <text x="60" y="376" font-size="11.5" fill="#33514f">spawned once per call (no daemon, no ports) · located as package bin → $MACLENS_BIN → swift build → PATH · auto-chmod 0755</text>
+  <path d="M600 388 V 418" stroke="#5b9d9d" stroke-width="2.4" fill="none" marker-end="url(#xa)"/>
+
+  <!-- Vision -->
+  <rect x="40" y="424" width="1120" height="62" rx="11" fill="#e9f6f4" stroke="#8fc4c1"/>
+  <text x="60" y="450" font-size="13" font-weight="700" fill="#0f3333">Apple Vision framework — on-device, offline, every pixel stays on the Mac</text>
+  <text x="60" y="470" font-size="12" fill="#33514f" font-family="Menlo, monospace">VNRecognizeTextRequest · VNClassifyImageRequest · VNDetectFaceRectanglesRequest</text>
+
+  <!-- bottom notes -->
+  <rect x="40" y="504" width="550" height="70" rx="11" fill="#fff" stroke="#c9dedc"/>
+  <text x="58" y="528" font-size="12.5" font-weight="700" fill="#0f3333">Output contract</text>
+  <text x="58" y="548" font-size="11.5" fill="#33514f">one JSON object on stdout · bbox normalized 0–1 with origin at top-left</text>
+  <text x="58" y="564" font-size="11.5" fill="#33514f">exit 0 ok · exit 1 {"error": "..."} · exit 2 usage / unknown task</text>
+
+  <rect x="610" y="504" width="550" height="70" rx="11" fill="#fff" stroke="#c9dedc"/>
+  <text x="628" y="528" font-size="12.5" font-weight="700" fill="#0f3333">What it is — and is not</text>
+  <text x="628" y="548" font-size="11.5" fill="#33514f">A CV toolkit: it transcribes, classifies and detects — it never captions.</text>
+  <text x="628" y="564" font-size="11.5" fill="#33514f">Fast, free, private OCR/detection. Not a vision-language model.</text>
+
+  <defs>
+    <marker id="xa" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5b9d9d"/>
+    </marker>
+  </defs>
+</svg>

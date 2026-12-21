@@ -1,5 +1,7 @@
 # dsh-maclens 🍎🔍
 
+> **New here?** Read the [plain-English explainer](EXPLAINER.md) — the big picture, diagrams and screenshots — or the [agent notes](AGENTS.md).
+
 > Apple's **on-device Vision framework**, bridged into [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`) as local tools: OCR, image classification, face detection, document layout, and a combined read — **100% offline, no API key, no daemon**.
 
 | | |
