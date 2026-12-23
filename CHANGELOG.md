@@ -4,6 +4,17 @@ All notable changes to dsh-maclens are documented here. The format is based on [
 
 ## [Unreleased]
 
+### Fixed
+
+- OCR `bbox` now has one convention everywhere: normalized, origin **top-left** (the single-shot path returned Vision's bottom-left, while the docs and the sliced path already said top-left). Face boxes are converted to top-left too.
+- Sliced OCR de-duplication is compared in the same units as the boxes (line height / x position) instead of `overlap/sliceHeight` against whole-image `y` (which dropped repeated rows).
+- `full_text` is derived from the final sorted, de-duplicated, truncated `lines` (previously built pre-sort and, when sliced, kept duplicates).
+- EXIF orientation is read and baked into the image before Vision runs (rotated photos were read sideways; slicing cropped the wrong axis).
+- `describe` no longer runs OCR twice.
+- `classify` sorts observations by confidence before taking `top` (Vision documents no result ordering).
+- `--top` rejects non-positive values (a negative value trapped `prefix`), and feature-print vectors are read with `loadUnaligned` + bounds checks.
+- The row sort comparator is a strict weak order (bucket y before comparing x).
+
 ### Changed
 
 - Docs rework: README (en/zh) now dual-audience — human quick-start plus a precise agent contract (TL;DR, exact commands, tool schemas, JSON output/error contracts). Added `AGENTS.md` for agents.

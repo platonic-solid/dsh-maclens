@@ -16,6 +16,7 @@
 import Foundation
 import Vision
 import ImageIO
+import CoreImage
 
 // MARK: - Argument parsing (no external deps)
 
@@ -46,7 +47,7 @@ func parseArgs(_ argv: [String]) -> Args? {
             args.languages = argv[i].split(separator: ",").map(String.init)
         case "--top":
             i += 1
-            guard i < argv.count, let n = Int(argv[i]) else { return nil }
+            guard i < argv.count, let n = Int(argv[i]), n > 0 else { return nil }
             args.top = n
         case "--max-lines":
             i += 1
@@ -71,6 +72,9 @@ func parseArgs(_ argv: [String]) -> Args? {
 
 // MARK: - Image loading
 
+/// Reads EXIF orientation and bakes it into the pixels. Vision request
+/// handlers default to `.up` and ignore the metadata, so an un-rotated
+/// CGImage from CGImageSource would be read sideways.
 func loadCGImage(path: String) throws -> CGImage {
     let url = URL(fileURLWithPath: path)
     guard FileManager.default.fileExists(atPath: path) else {
@@ -82,7 +86,16 @@ func loadCGImage(path: String) throws -> CGImage {
     guard let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
         throw NSError(domain: "maclens", code: 2, userInfo: [NSLocalizedDescriptionKey: "cannot decode image: \(path)"])
     }
-    return cg
+    var orientation = CGImagePropertyOrientation.up
+    if let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+       let number = props[kCGImagePropertyOrientation] as? NSNumber,
+       let parsed = CGImagePropertyOrientation(rawValue: number.uint32Value) {
+        orientation = parsed
+    }
+    guard orientation != .up else { return cg }
+    let ci = CIImage(cgImage: cg).oriented(orientation)
+    guard let baked = CIContext(options: nil).createCGImage(ci, from: ci.extent) else { return cg }
+    return baked
 }
 
 // MARK: - JSON helpers
@@ -134,15 +147,12 @@ func runOCRWithSlicing(image: CGImage, languages: [String], maxLines: Int?, slic
     }
 
     var allLines: [[String: Any]] = []
-    var textParts: [String] = []
     for strip in strips {
         guard let cropped = cropStrip(from: image, y: strip.offsetY, height: strip.stripH) else { continue }
         let partial = try runOCR(image: cropped, languages: languages, maxLines: nil)
         let lines = partial["lines"] as! [[String: Any]]
-        // Vision bboxes are normalized to the *strip*, origin bottom-left.
-        // Convert to whole-image normalized coords, origin top-left to match
-        // the single-shot output convention we document (Vision's native
-        // bottom-left origin is confusing; keep one convention everywhere).
+        // runOCR already converts Vision's bottom-left bbox to top-left.
+        // Here we only map strip-local coordinates to whole-image ones.
         let stripH = Double(strip.stripH)
         let imgH = Double(h)
         for line in lines {
@@ -151,8 +161,8 @@ func runOCRWithSlicing(image: CGImage, languages: [String], maxLines: Int?, slic
             let by = box["y"] as! Double
             let bw = box["width"] as! Double
             let bh = box["height"] as! Double
-            // strip-local bottom-left -> whole-image top-left
-            let topInStrip = 1.0 - (by + bh)
+            // strip-local top-left -> whole-image top-left
+            let topInStrip = by
             let topInImage = (Double(strip.offsetY) + topInStrip * stripH) / imgH
             box["x"] = bx
             box["y"] = topInImage
@@ -163,45 +173,48 @@ func runOCRWithSlicing(image: CGImage, languages: [String], maxLines: Int?, slic
             newLine["slice"] = strip.offsetY
             allLines.append(newLine)
         }
-        let text = partial["full_text"] as? String ?? ""
-        if !text.isEmpty { textParts.append(text) }
     }
 
-    // De-duplicate lines that appear in the overlap of two strips: a line
-    // whose text matches another at a nearly identical y (within the overlap
-    // band) is the same physical line seen twice — keep the first copy.
-    // Identical text at clearly different heights is intentional repetition
-    // in the image and is preserved.
+    // De-duplicate lines that appear in the overlap of two strips: same text
+    // at nearly the same position is one physical line seen twice. The
+    // tolerance is in the same (whole-image normalized) units as the boxes:
+    // half the line height vertically, 5% of the width horizontally.
     var unique: [[String: Any]] = []
     let sortedLines = allLines.sorted { (a, b) in
         let aBox = a["bbox"] as! [String: Any]
         let bBox = b["bbox"] as! [String: Any]
         return (aBox["y"] as! Double) < (bBox["y"] as! Double)
     }
-    let overlapFraction = Double(overlap) / Double(sliceHeight)
     for line in sortedLines {
         let text = line["text"] as? String ?? ""
         let box = line["bbox"] as! [String: Any]
         let y = box["y"] as! Double
+        let x = box["x"] as! Double
+        let h = box["height"] as! Double
         let duplicate = unique.contains { existing in
             guard (existing["text"] as? String) == text else { return false }
             let eBox = existing["bbox"] as! [String: Any]
-            return abs((eBox["y"] as! Double) - y) < overlapFraction
+            let ey = eBox["y"] as! Double
+            let ex = eBox["x"] as! Double
+            let eh = eBox["height"] as! Double
+            return abs(ey - y) < max(h, eh) * 0.5 && abs(ex - x) < 0.05
         }
         if duplicate { continue }
         unique.append(line)
     }
+    let wasTruncated = maxLines != nil && unique.count > (maxLines ?? 0)
     if let maxLines = maxLines, unique.count > maxLines {
         unique = Array(unique.prefix(maxLines))
     }
+    let fullText = unique.compactMap { $0["text"] as? String }.joined(separator: "\n")
 
     return [
         "task": "ocr",
         "language": languages,
-        "full_text": textParts.joined(separator: "\n"),
+        "full_text": fullText,
         "lines": unique,
         "line_count": unique.count,
-        "truncated": maxLines != nil && unique.count >= (maxLines ?? 0),
+        "truncated": wasTruncated,
         "sliced": true,
         "slice_count": strips.count,
     ]
@@ -219,43 +232,47 @@ func runOCR(image: CGImage, languages: [String], maxLines: Int? = nil) throws ->
     try handler.perform([request])
 
     var lines: [[String: Any]] = []
-    var fullText: [String] = []
     for obs in request.results ?? [] {
         guard let candidate = obs.topCandidates(1).first else { continue }
-        let box = obs.boundingBox // normalized, origin bottom-left
+        let box = obs.boundingBox // normalized, origin bottom-left (Vision)
+        // Output convention (documented): normalized, origin top-left.
         let line: [String: Any] = [
             "text": candidate.string,
             "confidence": candidate.confidence,
             "bbox": [
                 "x": Double(box.origin.x),
-                "y": Double(box.origin.y),
+                "y": 1.0 - Double(box.origin.y) - Double(box.size.height),
                 "width": Double(box.size.width),
                 "height": Double(box.size.height),
             ],
         ]
         lines.append(line)
-        fullText.append(candidate.string)
     }
-    // Sort top-to-bottom, then left-to-right (Vision bbox origin is bottom-left).
+    // Sort top-to-bottom, then left-to-right (bboxes are top-left now).
+    // Bucket the row before comparing so the comparator is a strict weak order.
     lines.sort { a, b in
         let ay = (a["bbox"] as! [String: Any])["y"] as! Double
         let by = (b["bbox"] as! [String: Any])["y"] as! Double
-        if abs(ay - by) > 0.02 { return ay > by }
+        let aRow = Int((ay / 0.02).rounded(.down))
+        let bRow = Int((by / 0.02).rounded(.down))
+        if aRow != bRow { return aRow < bRow }
         let ax = (a["bbox"] as! [String: Any])["x"] as! Double
         let bx = (b["bbox"] as! [String: Any])["x"] as! Double
         return ax < bx
     }
+    let wasTruncated = maxLines != nil && lines.count > (maxLines ?? 0)
     if let maxLines = maxLines, lines.count > maxLines {
         lines = Array(lines.prefix(maxLines))
-        fullText = Array(fullText.prefix(maxLines))
     }
+    let fullText = lines.compactMap { $0["text"] as? String }.joined(separator: "\n")
     return [
         "task": "ocr",
         "language": languages,
-        "full_text": fullText.joined(separator: "\n"),
+        "full_text": fullText,
         "lines": lines,
         "line_count": lines.count,
-        "truncated": maxLines != nil && lines.count >= (maxLines ?? 0),
+        "truncated": wasTruncated,
+        "sliced": false,
     ]
 }
 
@@ -267,7 +284,10 @@ func runClassify(image: CGImage, top: Int) throws -> [String: Any] {
     try handler.perform([request])
 
     var observations: [[String: Any]] = []
-    for obs in (request.results ?? []).prefix(top) {
+    // Vision does not document an order for classification observations;
+    // Apple's own sample sorts by confidence before taking the top N.
+    let ranked = (request.results ?? []).sorted { $0.confidence > $1.confidence }
+    for obs in ranked.prefix(top) {
         observations.append([
             "identifier": obs.identifier,
             "confidence": obs.confidence,
@@ -292,7 +312,7 @@ func runFaces(image: CGImage) throws -> [String: Any] {
         faces.append([
             "bbox": [
                 "x": Double(box.origin.x),
-                "y": Double(box.origin.y),
+                "y": 1.0 - Double(box.origin.y) - Double(box.size.height),
                 "width": Double(box.size.width),
                 "height": Double(box.size.height),
             ],
@@ -344,8 +364,8 @@ func runDescribe(image: CGImage, languages: [String], top: Int, maxLines: Int?) 
     let ocr = try runOCR(image: image, languages: languages, maxLines: maxLines)
     let classify = try runClassify(image: image, top: top)
     let faces = try runFaces(image: image)
-    let doc = try runDocument(image: image, languages: languages, maxLines: maxLines)
-    let layout = doc["layout"] as? [String: Any] ?? [:]
+    // Reuse the OCR we already ran — do not OCR the image twice.
+    let layout = layoutFor(image: image, lines: ocr["lines"] as? [[String: Any]] ?? [])
     return [
         "task": "describe",
         "image_dimensions": layout["image_dimensions"] ?? [:],
